@@ -23,6 +23,238 @@
   </style>
   <link rel="stylesheet" href="style/styling.css" />
   <script src="style/styling.js"></script>
+  <script>
+  // lkate-live: added by md2html while the page is being edited. The file
+  // out/<name>.reload.js holds the stamp of the latest conversion. The page
+  // checks it twice a second and reloads when it changes, so the editor never
+  // sends the browser a key and keeps the focus. Only a file URL checks, and a
+  // failed check ends the checking, so a copy served from the web or one
+  // without the stamp file does nothing.
+  (function () {
+     if (location.protocol !== "file:") return;
+     var stamp = 1798801109676;
+     var src = "out/" + encodeURIComponent("index") + ".reload.js";
+     function check() {
+        var s = document.createElement("script");
+        s.src = src + "?" + Date.now();
+        s.onload = function () {
+           s.remove();
+           if (window.lkateStamp !== stamp) location.reload(); else setTimeout(check, 500);
+        };
+        s.onerror = function () { s.remove(); };
+        document.head.appendChild(s);
+     }
+     window.addEventListener("load", function () { setTimeout(check, 500); });
+  })();
+  </script>
+  <script data-src="index.md" data-scheme="lkate">
+  // lkate-back: md2html puts this script into a page made in live mode (the
+  // page that Kate opens and refreshes). Shift+Enter then goes back from the
+  // page to the source: Kate comes to the front with the .md or .lmd file, its
+  // cursor on the line, and where possible on the word, that the place in the
+  // page came from.
+  //
+  // The place is the selection, or the spot of the last click, while it is on
+  // screen. Otherwise it is the middle of the window.
+  //
+  // md2html ends every source line that can take one with an empty
+  // <span data-l="LINE">. The first mark after a place is the mark of its line.
+  // Lines without a mark (code, table rows, math) lie between two marks; the
+  // helper finds the line among them by its text.
+  //
+  // The page cannot move Kate itself. It opens a link lkate://jump?q=..., which
+  // Firefox hands to DeskLuanchers/md_jump_back as it hands a mailto: link to
+  // the mail program. That script finds the line and moves Kate. Firefox asks
+  // before it opens such a link; see md_jump_back for how often.
+  (function () {
+     var cfg = document.currentScript.dataset;   // src, scheme
+     if (location.protocol !== "file:") return;
+
+     var BLOCK = "p,li,dt,dd,h1,h2,h3,h4,h5,h6,td,th,pre,caption,figcaption,blockquote,div,section,nav,body";
+     var WORD = /[\p{L}\p{N}_]/u;
+
+     function elem(n) { return n.nodeType === 1 ? n : n.parentElement; }
+     function block(n) { var e = elem(n); return e ? e.closest(BLOCK) : null; }
+     function lineOf(m) { return m ? +m.getAttribute("data-l") : 0; }
+     function at(node, offset) {
+        var r = document.createRange();
+        r.setStart(node, offset);
+        r.collapse(true);
+        return r;
+     }
+     // The text of an element as the source has it: without the section number.
+     function plain(e) {
+        var c = e.cloneNode(true), n = c.querySelector(".header-section-number");
+        if (n) n.remove();
+        return c.textContent;
+     }
+     // A line break in the page is a line break in the source.
+     function breaks(r) { return r.cloneContents().querySelectorAll("br").length; }
+
+     function onScreen(r) {
+        var b = r.getBoundingClientRect();
+        if (!b.width && !b.height && !b.top && !b.left) {
+           // A collapsed range can be without a box. Take the element it is in,
+           // unless that is a container taller than the window.
+           var e = elem(r.startContainer);
+           if (!e) return false;
+           b = e.getBoundingClientRect();
+           if (b.height > window.innerHeight) return false;
+        }
+        return b.bottom > 0 && b.top < window.innerHeight;
+     }
+
+     // The place to go back from. Only a selection has a range.
+     function position() {
+        var sel = window.getSelection(), p;
+        if (sel && sel.rangeCount) {
+           var r = sel.getRangeAt(0);
+           if (onScreen(r)) return {node: r.startContainer, offset: r.startOffset, range: r};
+        }
+        var x = window.innerWidth / 2, y = window.innerHeight / 2;
+        if (document.caretPositionFromPoint) {
+           p = document.caretPositionFromPoint(x, y);
+           if (p && p.offsetNode) return {node: p.offsetNode, offset: p.offset};
+        } else if (document.caretRangeFromPoint) {
+           p = document.caretRangeFromPoint(x, y);
+           if (p) return {node: p.startContainer, offset: p.startOffset};
+        }
+        return null;
+     }
+
+     // The word for the cursor column: the selected text, or the word under the
+     // caret. start is its offset in the text node.
+     function wordAt(pos) {
+        var n = pos.node, t, a, b, s;
+        if (n.nodeType !== 3) return null;
+        t = n.data;
+        if (!pos.range.collapsed) {
+           if (pos.range.endContainer === n) {
+              s = t.slice(pos.offset, pos.range.endOffset);
+              a = pos.offset + s.length - s.trimStart().length;
+              s = s.trim().slice(0, 80);
+              return s ? {word: s, start: a} : null;
+           }
+           // The selection goes on in other nodes: its first word.
+           a = pos.offset;
+           while (a < t.length && !WORD.test(t[a])) a++;
+           b = a;
+        } else {
+           a = b = pos.offset;
+           while (a > 0 && WORD.test(t[a - 1])) a--;
+        }
+        while (b < t.length && WORD.test(t[b])) b++;
+        return a < b ? {word: t.slice(a, b), start: a} : null;
+     }
+
+     // How often the word occurs earlier on its line of the page, so the helper
+     // can take the same occurrence on the source line.
+     function nth(node, w, blk) {
+        var probe = at(node, w.start), brs = blk.querySelectorAll("br"), last = null, i;
+        for (i = 0; i < brs.length; i++) {
+           if (probe.comparePoint(brs[i], 0) < 0) last = brs[i]; else break;
+        }
+        var r = document.createRange();
+        if (last) r.setStartAfter(last); else r.setStart(blk, 0);
+        r.setEnd(node, w.start);
+        return r.toString().split(w.word).length - 1;
+     }
+
+     // What the helper needs to find the source line of a place.
+     //   lo, hi  the lines of the marks before and after it (0: there is none)
+     //   guess   the line itself, when a mark of the same block gives it
+     //   text, row, code   otherwise: the text at the place, the text of its
+     //           table row, the number of its line in its code block
+     //   word, nth   for the column
+     function query(pos) {
+        var marks = document.querySelectorAll("span[data-l]");
+        if (!marks.length) return null;
+        var toc = document.getElementById("TOC");
+        if (toc) marks = Array.prototype.filter.call(marks, function (m) { return !toc.contains(m); });
+        var node = pos.node, offset = pos.offset, e = elem(node), range = pos.range;
+        // An entry of the table of contents stands for its header.
+        var entry = toc && e && toc.contains(e) && e.closest("a[href^='#']");
+        if (entry) {
+           var h = document.getElementById(decodeURIComponent(entry.getAttribute("href").slice(1)));
+           if (h) { node = e = h; offset = 0; range = null; }
+        }
+
+        var probe = at(node, offset), a = 0, b = marks.length, m;
+        while (a < b) {                              // the first mark after the place
+           m = (a + b) >> 1;
+           if (probe.comparePoint(marks[m], 0) >= 0) b = m; else a = m + 1;
+        }
+        var prev = marks[a - 1], next = marks[a], blk = block(node), r = document.createRange();
+        var q = {lo: lineOf(prev), hi: lineOf(next)};
+        if (next && blk && block(next) === blk) {
+           r.setStart(node, offset);
+           r.setEndBefore(next);
+           q.guess = q.hi - breaks(r);
+        } else if (prev && blk && block(prev) === blk) {
+           r.setStartAfter(prev);
+           r.setEnd(node, offset);
+           q.guess = q.lo + breaks(r);
+        }
+
+        var pre = e && e.closest("pre"), cell = e && e.closest("td,th");
+        if (q.guess === undefined) {
+           if (pre) {
+              var code = pre.querySelector("code") || pre;
+              r.setStart(code, 0);
+              r.setEnd(node, offset);
+              q.code = r.toString().split("\n").length - 1;
+              q.text = (code.textContent.split("\n")[q.code] || "").slice(0, 300);
+           } else {
+              // A formula carries its source in an annotation.
+              var tex = e && e.closest("math") && e.closest("math").querySelector("annotation");
+              q.text = tex ? tex.textContent.trim().split("\n")[0]
+                           : (node.nodeType === 3 ? node.data : e ? plain(e) : "").trim();
+              q.text = q.text.slice(0, 300);
+              if (cell) q.row = cell.parentElement.textContent.trim().slice(0, 600);
+           }
+        }
+
+        if (range && blk) {
+           var w = wordAt({node: node, offset: offset, range: range});
+           if (w) {
+              q.word = w.word;
+              q.nth = nth(node, w, (cell && cell.parentElement) || blk);
+           }
+        }
+        return q;
+     }
+
+     var note;
+     function say(text) {
+        if (!note) {
+           note = document.createElement("div");
+           note.style.cssText = "position:fixed;right:1em;bottom:1em;z-index:9999;max-width:32em;" +
+              "padding:.5em .8em;border-radius:.4em;background:#333;color:#fff;font:14px sans-serif";
+           document.body.appendChild(note);
+        }
+        note.textContent = "Back to Kate: " + text;
+        note.style.display = "";
+        clearTimeout(note.timer);
+        note.timer = setTimeout(function () { note.style.display = "none"; }, 6000);
+     }
+
+     function back() {
+        var pos = position(), q = pos && query(pos);
+        if (!q) { say("this page has no line marks. Save the file in Kate to convert it again."); return; }
+        q.page = location.href.split(/[?#]/)[0];
+        // A link of this kind starts a program and leaves the page as it is.
+        location.href = cfg.scheme + "://jump?q=" + encodeURIComponent(JSON.stringify(q));
+     }
+
+     document.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Enter" || !ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || ev.repeat) return;
+        var t = ev.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+        ev.preventDefault();
+        back();
+     });
+  })();
+  </script>
 </head>
 <body>
 <!-----
@@ -41,19 +273,19 @@ href="#other">Other</a>
 <!-- ********************************************** -->
 <!-- ![](images/MohsenSC.jpg) -->
 <p><img src="images/MohsenLesani.jpg" class="actualsize" /></p>
-<p>Mohsen Lesani<br />
+<p>Mohsen Lesani<span data-l="16"></span><br />
 <a
 href="https://campusdirectory.ucsc.edu/cd_detail?uid=mlesani">Associate
-Professor</a><br />
+Professor</a><span data-l="17"></span><br />
 <a
 href="https://engineering.ucsc.edu/departments/computer-science-and-engineering/">Computer
-Science and Engineering Department</a><br />
+Science and Engineering Department</a><span data-l="18"></span><br />
 <a href="https://www.ucsc.edu/">University of California, Santa
-Cruz</a></p>
-<p>Contact: mlesani AT ucsc.edu</p>
+Cruz</a><span data-l="19"></span></p>
+<p>Contact: mlesani AT ucsc.edu<span data-l="21"></span></p>
 <p class="emph">
 I have positions for motivated students. I will be glad to hear about
-your interests and accomplishments.
+your interests and accomplishments.<span data-l="24"></span>
 </p>
 <p>I am an associate professor at the Computer Science and Engineering
 Department of the University of California, Santa Cruz. I was a postdoc
@@ -65,382 +297,509 @@ recent focus is on secure replicated systems and AI-assisted verified
 system generation. I received the NSF CAREER award in 2020 and DARPA YFA
 award in 2022. My research has been recognized as SIGPLAN Research
 Highlight in 2019, received the distinguished paper award at OOPSLA 2018
-and has been supported by multiple NSF grants.</p>
+and has been supported by multiple NSF grants.<span
+data-l="27"></span></p>
 <hr />
 <h1 data-number="1" id="projects"><span
 class="header-section-number">1</span> Projects</h1>
-<p>Here are some of our current and past projects:</p>
+<p>Here are some of our current and past projects: <span
+data-l="32"></span></p>
 <ul>
-<li><p><strong>LLM-assisted Verified System Generation</strong><br />
+<li><p><strong>LLM-assisted Verified System Generation</strong><span
+data-l="34"></span><br />
 Given high-level system specifications including safety, liveness, and
 performance, can we generate both efficient systems and
-machine-checkable proofs of their correctness?<br />
-<a href="https://arxiv.org/abs/2605.23109">NeurIPS’26</a></p></li>
-<li><p><strong>Resilient and secure distributed systems</strong><br />
+machine-checkable proofs of their correctness?<span
+data-l="35"></span><br />
+<a href="https://arxiv.org/abs/2605.23109">NeurIPS’26</a><span
+data-l="36"></span></p></li>
+<li><p><strong>Resilient and secure distributed systems</strong><span
+data-l="38"></span><br />
 Given resiliency requirements (confidentiality, integrity and especially
 availability policies) for an online service, how can we automatically
-partition, place and replicate it to ensure resiliency?<br />
-<a href="companion/sp22/index.html">S&amp;P’22</a></p></li>
+partition, place and replicate it to ensure resiliency?<span
+data-l="39"></span><br />
+<a href="companion/sp22/index.html">S&amp;P’22</a><span
+data-l="40"></span></p></li>
 <li><p><strong>Heterogeneous and reconfigurable secure distributed
-systems</strong><br />
+systems</strong><span data-l="42"></span><br />
 How can we replicate online services on untrusted, heterogeneous, and
-dynamic hosts?<br />
+dynamic hosts?<span data-l="43"></span><br />
 <a href="companion/disc23/index.html">DISC’23</a>,  <a
 href="companion/disc24/index.html">DISC’24</a>,  <a
 href="companion/icde25/index.html">ICDE’25</a>,  <a
-href="companion/dc26/index.html">DC’26</a></p></li>
+href="companion/dc26/index.html">DC’26</a><span
+data-l="44"></span></p></li>
 <li><p><strong>Automatic analysis and synthesis of replicated
-objects</strong><br />
+objects</strong><span data-l="46"></span><br />
 Given a data type or a database and its integrity properties, how can we
 automatically decide the optimum hybrid consistency, and synthesize a
 custom replicated store that guarantees convergence and integrity? How
 can we accelerate hybrid consistency on message passing, RDMA and FPGA
-networks?<br />
+networks?<span data-l="47"></span><br />
 <a href="companion/popl19/index.html">POPL’19</a>,  <a
 href="companion/cav20/index.html">CAV’20</a>,  <a
 href="companion/pldi22/index.html">PLDI’22</a>,  <a
 href="companion/oopsla25/index.html">OOPSLA’25</a>,  <a
 href="companion/oopsla26/index.html">OOPSLA’26</a>,  <a
-href="https://arxiv.org/abs/2603.08003">arXiv</a></p></li>
-<li><p><strong>Verification of distributed systems</strong><br />
+href="https://arxiv.org/abs/2603.08003">arXiv</a><span
+data-l="48"></span></p></li>
+<li><p><strong>Verification of distributed systems</strong><span
+data-l="50"></span><br />
 How can we modularly build a certified stack of distributed
-components?<br />
+components?<span data-l="51"></span><br />
 <a href="companion/popl16/index.html">POPL’16</a>,  <a
-href="companion/icfp20/index.html">ICFP’20</a></p></li>
-<li><p><strong>Data analytics</strong><br />
+href="companion/icfp20/index.html">ICFP’20</a><span
+data-l="52"></span></p></li>
+<li><p><strong>Data analytics</strong><span data-l="54"></span><br />
 Given high-level analytics queries in domain specific languages, how can
 we automatically optimize and synthesize efficient parallel and
-distributed workflows?<br />
-<a href="companion/icfp21/index.html">ICFP’21</a></p></li>
-<li><p><strong>Secure exchange</strong><br />
+distributed workflows?<span data-l="55"></span><br />
+<a href="companion/icfp21/index.html">ICFP’21</a><span
+data-l="56"></span></p></li>
+<li><p><strong>Secure exchange</strong><span data-l="58"></span><br />
 How can we securely and efficiently execute transactions across multiple
-blockchains?<br />
+blockchains?<span data-l="59"></span><br />
 <a href="companion/icbc20/index.html">ICBC’20</a>,  <a
 href="companion/podc21/index.html">PODC’21</a>,  <a
-href="companion/csf23/index.html">CSF’23</a></p></li>
-<li><p><strong>Machine learning for performance models</strong><br />
+href="companion/csf23/index.html">CSF’23</a><span
+data-l="60"></span></p></li>
+<li><p><strong>Machine learning for performance models</strong><span
+data-l="62"></span><br />
 Can we learn performance characteristics of data structures and leverage
-it to synthesize efficient data structures?<br />
-<a href="companion/mapl20/index.html">MAPL’20</a></p></li>
-<li><p><strong>Domain-specific languages and type systems</strong><br />
+it to synthesize efficient data structures?<span
+data-l="63"></span><br />
+<a href="companion/mapl20/index.html">MAPL’20</a><span
+data-l="64"></span></p></li>
+<li><p><strong>Domain-specific languages and type systems</strong><span
+data-l="66"></span><br />
 Can the safety guarantees of type systems carry over to safety of
-lab-on-a-chip assays?<br />
+lab-on-a-chip assays?<span data-l="67"></span><br />
 <a href="companion/oopsla18/index.html">OOPSLA’18</a>,  <a
-href="companion/cacm21/CACM21.pdf">CACM’21</a></p></li>
+href="companion/cacm21/CACM21.pdf">CACM’21</a><span
+data-l="68"></span></p></li>
 <li><p><strong>Automatic fence insertion for concurrent
-systems</strong><br />
+systems</strong><span data-l="70"></span><br />
 Given high-level required orders between instructions of the concurrent
 program in each thread, can we optimize and automate the subtle task of
-fence placement?<br />
+fence placement?<span data-l="71"></span><br />
 <a href="companion/oopsla15/index.html">OOPSLA’15</a>,  <a
 href="companion/podc17/index.html">PODC’17</a>,  <a
-href="companion/disc19/index.html">DISC’19</a></p></li>
+href="companion/disc19/index.html">DISC’19</a><span
+data-l="72"></span></p></li>
 <li><p><strong>Concurrency programming models, testing and
-verification</strong><br />
+verification</strong><span data-l="74"></span><br />
 How can we design and implement intuitive, efficient and correct
-concurrent programming models, and data structures?<br />
+concurrent programming models, and data structures?<span
+data-l="75"></span><br />
 <a href="downloads/Papers/PPoPP11.pdf">PPoPP’11</a>,  <a
 href="companion/concur12/index.html">CONCUR’12</a>,  <a
 href="companion/disc13/index.html">DISC’13</a>,  <a
 href="companion/disc14/index.html">DISC’14</a>,  <a
 href="companion/cav14/index.html">CAV’14</a>,  <a
 href="companion/nfm19/index.html">NFM’19</a>,  <a
-href="companion/oopsla22/index.html">OOPSLA’22</a></p></li>
+href="companion/oopsla22/index.html">OOPSLA’22</a><span
+data-l="76"></span></p></li>
 </ul>
 <hr />
 <h1 data-number="2" id="papers"><span
 class="header-section-number">2</span> Papers</h1>
 <ul>
 <li><p>SafarDB: FPGA-Accelerated Distributed Transactions via Replicated
-Data Types<br />
+Data Types<span data-l="80"></span><br />
 Javad Saberlatibari, Prithviraj Yuvaraj, Philip Brisk, Mohammad Sadoghi,
-Mohsen<br />
-Lesani<br />
-<a href="https://arxiv.org/abs/2603.08003">arXiv</a></p></li>
+Mohsen<span data-l="81"></span><br />
+Lesani<span data-l="82"></span><br />
+<a href="https://arxiv.org/abs/2603.08003">arXiv</a><span
+data-l="83"></span></p></li>
 <li><p>Inductive Deductive Synthesis: Enabling AI to Generate Formally
-Verified Systems<br />
+Verified Systems<span data-l="85"></span><br />
 S. Agarwal, A. Krentsel, S. Liu, M. Cemri, A. Cheng, R. Meng, T.
 Pfister, C. Li, S. Ratnasamy, A. Parameswaran, M. Zaharia, I. Stoica, M.
-Lesani<br />
-NeurIPS ’26 (Neural Information Processing Systems)<br />
-Selected for oral presentation<br />
-<a href="https://arxiv.org/abs/2605.23109">Paper</a></p></li>
-<li><p>Frashokereti: Non-aborting Optimistically Replicated
-Objects<br />
+Lesani<span data-l="86"></span><br />
+NeurIPS ’26 (Neural Information Processing Systems)<span
+data-l="87"></span><br />
+Selected for oral presentation<span data-l="88"></span><br />
+<a href="https://arxiv.org/abs/2605.23109">Paper</a><span
+data-l="89"></span></p></li>
+<li><p>Frashokereti: Non-aborting Optimistically Replicated Objects<span
+data-l="91"></span><br />
 OOPSLA ’26 (ACM SIGPLAN conference on Object-oriented Programming,
-Systems, Languages, and Applications)<br />
-Eric Chan, Javad Saberlatibari, Mohsen Lesani<br />
+Systems, Languages, and Applications)<span data-l="92"></span><br />
+Eric Chan, Javad Saberlatibari, Mohsen Lesani<span
+data-l="93"></span><br />
 <a href="companion/oopsla26/OOPSLA26.pdf">Paper</a>, <a
 href="companion/oopsla26/paper.bib">BibTex</a>, <a
-href="companion/oopsla26/index.html">More</a></p></li>
+href="companion/oopsla26/index.html">More</a><span
+data-l="94"></span></p></li>
 <li><p>Satrapy: From Abstract to Practical Consensus for Heterogeneous
-Quorum Systems<br />
-Distributed Computing Journal 2026<br />
-Xiao Li, Eric Chan, Mohsen Lesani<br />
+Quorum Systems<span data-l="96"></span><br />
+Distributed Computing Journal 2026<span data-l="97"></span><br />
+Xiao Li, Eric Chan, Mohsen Lesani<span data-l="98"></span><br />
 <a href="companion/dc26/DC26.pdf">Paper</a>, <a
 href="companion/dc26/paper.bib">BibTex</a>, <a
-href="companion/dc26/index.html">More</a></p></li>
+href="companion/dc26/index.html">More</a><span
+data-l="99"></span></p></li>
 <li><p>Hambazi: Spatial Coordination Synthesis for Augmented
-Reality<br />
+Reality<span data-l="101"></span><br />
 OOPSLA ’25 (ACM SIGPLAN conference on Object-oriented Programming,
-Systems, Languages, and Applications)<br />
-Yi-Zhen Tsai, Jiasi Chen, Mohsen Lesani<br />
+Systems, Languages, and Applications)<span data-l="102"></span><br />
+Yi-Zhen Tsai, Jiasi Chen, Mohsen Lesani<span data-l="103"></span><br />
 <a href="companion/oopsla25/OOPSLA25.pdf">Paper</a>, <a
 href="companion/oopsla25/paper.bib">BibTex</a>, <a
-href="companion/oopsla25/index.html">More</a></p></li>
+href="companion/oopsla25/index.html">More</a><span
+data-l="104"></span></p></li>
 <li><p>Hamava: Fault-tolerant Reconfigurable Geo-Replication on
-Heterogeneous Clusters<br />
-ICDE ’25 (IEEE International Conference on Data Engineering)<br />
-Tejas Mane, Xiao Li, Mohammad Sadoghi, Mohsen Lesani<br />
+Heterogeneous Clusters<span data-l="106"></span><br />
+ICDE ’25 (IEEE International Conference on Data Engineering)<span
+data-l="107"></span><br />
+Tejas Mane, Xiao Li, Mohammad Sadoghi, Mohsen Lesani<span
+data-l="108"></span><br />
 <a href="companion/icde25/ICDE25.pdf">Paper</a>, <a
 href="companion/icde25/paper.bib">BibTex</a>, <a
-href="companion/icde25/index.html">More</a></p></li>
-<li><p>TensorRight: Automated Verification of Tensor Graph
-Rewrites<br />
+href="companion/icde25/index.html">More</a><span
+data-l="109"></span></p></li>
+<li><p>TensorRight: Automated Verification of Tensor Graph Rewrites<span
+data-l="111"></span><br />
 POPL ’25 (ACM SIGPLAN Symposium on Principles of Programming
-Languages)<br />
+Languages)<span data-l="112"></span><br />
 J. Arora, S. Lu, D. Jain, T. Xu, F Houshmand, P. M. Phothilimthana, M.
-Lesani, P. Narayanan, K. S. Murthy, R. Bodik, A. Sabne, C Mendis<br />
+Lesani, P. Narayanan, K. S. Murthy, R. Bodik, A. Sabne, C Mendis<span
+data-l="113"></span><br />
 <a href="companion/popl25/POPL25.pdf">Paper</a>, <a
-href="companion/popl25/paper.bib">BibTex</a></p></li>
+href="companion/popl25/paper.bib">BibTex</a><span
+data-l="114"></span></p></li>
 <li><p>BA: Reconfigurable Heterogeneous Quorum Systems (short
-paper)<br />
-DISC ’24 (The International Symposium on Distributed Computing)<br />
-Xiao Li, Mohsen Lesani<br />
+paper)<span data-l="116"></span><br />
+DISC ’24 (The International Symposium on Distributed Computing)<span
+data-l="117"></span><br />
+Xiao Li, Mohsen Lesani<span data-l="118"></span><br />
 <a href="companion/disc24/DISC24Full.pdf">Paper</a>, <a
-href="companion/disc24/index.html">More</a></p></li>
-<li><p>Vulnerability Flow Type Systems<br />
+href="companion/disc24/index.html">More</a><span
+data-l="119"></span></p></li>
+<li><p>Vulnerability Flow Type Systems<span data-l="121"></span><br />
 LangSec ’24 (Language-theoretic Security and Applications Workshop at
-the IEEE Security &amp; Privacy Symposium 2024)<br />
-Mohsen Lesani<br />
+the IEEE Security &amp; Privacy Symposium 2024)<span
+data-l="122"></span><br />
+Mohsen Lesani<span data-l="123"></span><br />
 <a href="companion/langsec24/LangSec24.pdf">Paper</a>, <a
-href="companion/langsec24/index.html">More</a></p></li>
-<li><p>Quorum Subsumption for Heterogeneous Quorum Systems<br />
-DISC ’23 (The International Symposium on Distributed Computing)<br />
-Xiao Li, Eric Chan, Mohsen Lesani<br />
+href="companion/langsec24/index.html">More</a><span
+data-l="124"></span></p></li>
+<li><p>Quorum Subsumption for Heterogeneous Quorum Systems<span
+data-l="126"></span><br />
+DISC ’23 (The International Symposium on Distributed Computing)<span
+data-l="127"></span><br />
+Xiao Li, Eric Chan, Mohsen Lesani<span data-l="128"></span><br />
 <a href="companion/disc23/DISC23.pdf">Paper</a>, <a
-href="companion/disc23/index.html">More</a></p></li>
-<li><p>Cross-chain Swaps with Preferences<br />
-CSF ’23 (IEEE Computer Security Foundations Symposium)<br />
-Eric Chan, Marek Chrobak, Mohsen Lesani<br />
+href="companion/disc23/index.html">More</a><span
+data-l="129"></span></p></li>
+<li><p>Cross-chain Swaps with Preferences<span
+data-l="131"></span><br />
+CSF ’23 (IEEE Computer Security Foundations Symposium)<span
+data-l="132"></span><br />
+Eric Chan, Marek Chrobak, Mohsen Lesani<span data-l="133"></span><br />
 <a href="companion/csf23/CSF23.pdf">Paper</a>, <a
-href="companion/csf23/index.html">More</a></p></li>
-<li><p>Hamband: RDMA Replicated Data Types<br />
+href="companion/csf23/index.html">More</a><span
+data-l="134"></span></p></li>
+<li><p>Hamband: RDMA Replicated Data Types<span
+data-l="136"></span><br />
 PLDI ’22 (ACM SIGPLAN Conference on Programming Language Design and
-Implementation)<br />
-Farzin Houshmand, Javad Saberlatibari, Mohsen Lesani<br />
+Implementation)<span data-l="137"></span><br />
+Farzin Houshmand, Javad Saberlatibari, Mohsen Lesani<span
+data-l="138"></span><br />
 <a href="companion/pldi22/PLDI22.pdf">Paper</a>, <a
-href="companion/pldi22/index.html">More</a></p></li>
-<li><p>C4: Verified Transactional Objects<br />
+href="companion/pldi22/index.html">More</a><span
+data-l="139"></span></p></li>
+<li><p>C4: Verified Transactional Objects<span
+data-l="141"></span><br />
 OOPSLA ’22 (ACM SIGPLAN conference on Object-oriented Programming,
-Systems, Languages, and Applications)<br />
+Systems, Languages, and Applications)<span data-l="142"></span><br />
 M. Lesani, L. Xia, A. Kaseorg, C. Bell, A. Chlipala, B. Pierce, S.
-Zdancewic<br />
+Zdancewic<span data-l="143"></span><br />
 <a href="companion/oopsla22/OOPSLA22.pdf">Paper</a>, <a
-href="companion/oopsla22/index.html">More</a></p></li>
-<li><p>Hamraz: Resilient Partitioning and Replication<br />
-S&amp;P ’22 (IEEE Symposium on Security and Privacy)<br />
-Xiao Li, Farzin Houshmand, Mohsen Lesani<br />
+href="companion/oopsla22/index.html">More</a><span
+data-l="144"></span></p></li>
+<li><p>Hamraz: Resilient Partitioning and Replication<span
+data-l="146"></span><br />
+S&amp;P ’22 (IEEE Symposium on Security and Privacy)<span
+data-l="147"></span><br />
+Xiao Li, Farzin Houshmand, Mohsen Lesani<span data-l="148"></span><br />
 <a href="companion/sp22/SP22.pdf">Paper</a>, <a
-href="companion/sp22/index.html">More</a></p></li>
-<li><p>Grafs: Declarative Graph Analytics<br />
+href="companion/sp22/index.html">More</a><span
+data-l="149"></span></p></li>
+<li><p>Grafs: Declarative Graph Analytics<span
+data-l="151"></span><br />
 ICFP ’21 (ACM SIGPLAN International Conference on Functional
-Programming)<br />
-Farzin Houshmand, Mohsen Lesani, Keval Vora<br />
+Programming)<span data-l="152"></span><br />
+Farzin Houshmand, Mohsen Lesani, Keval Vora<span
+data-l="153"></span><br />
 <a href="companion/icfp21/ICFP21.pdf">Paper</a>, <a
-href="companion/icfp21/index.html">More</a></p></li>
+href="companion/icfp21/index.html">More</a><span
+data-l="154"></span></p></li>
 <li><p>Brief Announcement: Brokering with Hashed Timelock Contracts is
-NP-Hard<br />
-PODC ’21 (ACM Symposium on Principles of Distributed Computing)<br />
-Eric Chan, Mohsen Lesani<br />
+NP-Hard<span data-l="156"></span><br />
+PODC ’21 (ACM Symposium on Principles of Distributed Computing)<span
+data-l="157"></span><br />
+Eric Chan, Mohsen Lesani<span data-l="158"></span><br />
 <a href="companion/podc21/PODC21.pdf">Paper</a>, <a
-href="companion/podc21/index.html">More</a></p></li>
+href="companion/podc21/index.html">More</a><span
+data-l="159"></span></p></li>
 <li><p>BioScript: programming safe chemistry on
-laboratories-on-a-chip<br />
-CACM ’21 (Communications of the ACM 64, 2, February 2021)<br />
+laboratories-on-a-chip<span data-l="161"></span><br />
+CACM ’21 (Communications of the ACM 64, 2, February 2021) <span
+data-l="162"></span><br />
 Jason Ott, Tyson Loveless, Chris Curtis, Mohsen Lesani, and Philip
-Brisk. 2021.<br />
-<a href="companion/cacm21/CACM21.pdf">Paper</a></p></li>
-<li><p>TLC: Temporal Logic of Distributed Components<br />
+Brisk. 2021.<span data-l="163"></span><br />
+<a href="companion/cacm21/CACM21.pdf">Paper</a><span
+data-l="164"></span></p></li>
+<li><p>TLC: Temporal Logic of Distributed Components<span
+data-l="166"></span><br />
 ICFP ’20 (ACM SIGPLAN International Conference on Functional
-Programming)<br />
-Jeremiah Griffin, Mohsen Lesani, Narges Shadab, Xizhe Yin<br />
+Programming)<span data-l="167"></span><br />
+Jeremiah Griffin, Mohsen Lesani, Narges Shadab, Xizhe Yin<span
+data-l="168"></span><br />
 <a href="companion/icfp20/ICFP20.pdf">Paper</a>, <a
-href="companion/icfp20/index.html">More</a></p></li>
-<li><p>Hampa: Solver-aided Recency-Aware Replication<br />
-CAV ’20 (International Conference on Computer-Aided Verification)<br />
-Xiao Li, Farzin Houshmand, Mohsen Lesani<br />
+href="companion/icfp20/index.html">More</a><span
+data-l="169"></span></p></li>
+<li><p>Hampa: Solver-aided Recency-Aware Replication<span
+data-l="171"></span><br />
+CAV ’20 (International Conference on Computer-Aided Verification)<span
+data-l="172"></span><br />
+Xiao Li, Farzin Houshmand, Mohsen Lesani<span data-l="173"></span><br />
 <a href="companion/cav20/CAV20.pdf">Paper</a>, <a
-href="companion/cav20/index.html">More</a></p></li>
+href="companion/cav20/index.html">More</a><span
+data-l="174"></span></p></li>
 <li><p>UBITect: A Precise and Scalable Method to Detect
-Use-Before-Initialization bugs in Linux Kernel<br />
+Use-Before-Initialization bugs in Linux Kernel<span
+data-l="176"></span><br />
 ESEC/FSE ’20 (The ACM Joint European Software Engineering Conference and
-Symposium on the Foundations of Software Engineering)<br />
+Symposium on the Foundations of Software Engineering)<span
+data-l="177"></span><br />
 Y. Zhai, Y. Hao, H. Zhang, D. Wang, C. Song, Z. Qian, M. Lesani, S.
-Krishnamurthy, P. Yu<br />
+Krishnamurthy, P. Yu<span data-l="178"></span><br />
 <a href="companion/fse20/FSE20.pdf">Paper</a>, <a
-href="companion/fse20/index.html">More</a></p></li>
-<li><p>Cross-Chain Transactions<br />
+href="companion/fse20/index.html">More</a><span
+data-l="179"></span></p></li>
+<li><p>Cross-Chain Transactions<span data-l="181"></span><br />
 ICBC ’20 (IEEE International Conference on Blockchain and
-Cryptocurrency)<br />
-Narges Shadab, Farzin Houshmand, Mohsen Lesani<br />
+Cryptocurrency)<span data-l="182"></span><br />
+Narges Shadab, Farzin Houshmand, Mohsen Lesani<span
+data-l="183"></span><br />
 <a href="companion/icbc20/ICBC20.pdf">Paper</a>, <a
-href="companion/icbc20/index.html">More</a></p></li>
-<li><p>Learning Quantitative Representation Synthesis<br />
+href="companion/icbc20/index.html">More</a><span
+data-l="184"></span></p></li>
+<li><p>Learning Quantitative Representation Synthesis<span
+data-l="186"></span><br />
 MAPL ’20 (ACM SIGPLAN Machine Learning and Programming Languages
-Workshop)<br />
-Mayur Patil, Farzin Houshmand, Mohsen Lesani<br />
+Workshop)<span data-l="187"></span><br />
+Mayur Patil, Farzin Houshmand, Mohsen Lesani<span
+data-l="188"></span><br />
 <a href="companion/mapl20/MAPL20.pdf">Paper</a>, <a
-href="companion/mapl20/index.html">More</a></p></li>
-<li><p>Hamsaz: Replication Coordination Analysis and Synthesis<br />
+href="companion/mapl20/index.html">More</a><span
+data-l="189"></span></p></li>
+<li><p>Hamsaz: Replication Coordination Analysis and Synthesis<span
+data-l="191"></span><br />
 POPL ’19 (ACM SIGPLAN Symposium on Principles of Programming
-Languages)<br />
-Farzin Houshmand, Mohsen Lesani<br />
+Languages)<span data-l="192"></span><br />
+Farzin Houshmand, Mohsen Lesani<span data-l="193"></span><br />
 <a href="companion/popl19/POPL19.pdf">Paper</a>, <a
-href="companion/popl19/index.html">More</a></p></li>
-<li><p>Polynomial-time Fence Insertion For Structured Programs<br />
-DISC ’19 (The International Symposium on Distributed Computing)<br />
-Mohammad Taheri, Arash Pourdamghani, Mohsen Lesani<br />
+href="companion/popl19/index.html">More</a><span
+data-l="194"></span></p></li>
+<li><p>Polynomial-time Fence Insertion For Structured Programs<span
+data-l="196"></span><br />
+DISC ’19 (The International Symposium on Distributed Computing)<span
+data-l="197"></span><br />
+Mohammad Taheri, Arash Pourdamghani, Mohsen Lesani<span
+data-l="198"></span><br />
 <a href="companion/disc19/DISC19.pdf">Paper</a>, <a
-href="companion/disc19/index.html">More</a></p></li>
+href="companion/disc19/index.html">More</a><span
+data-l="199"></span></p></li>
 <li><p>Transaction Protocol Verification with Labeled Synchronization
-Logic<br />
-NFM ’19 (NASA Formal Methods Symposium)<br />
-Mohsen Lesani<br />
+Logic<span data-l="201"></span><br />
+NFM ’19 (NASA Formal Methods Symposium)<span data-l="202"></span><br />
+Mohsen Lesani<span data-l="203"></span><br />
 <a href="companion/nfm19/FullPaper.pdf">Paper</a>, <a
-href="companion/nfm19/index.html">More</a></p></li>
+href="companion/nfm19/index.html">More</a><span
+data-l="204"></span></p></li>
 <li><p>BioScript: Programming Safe Chemistry of
-Laboratories-on-a-Chip<br />
+Laboratories-on-a-Chip<span data-l="206"></span><br />
 OOPSLA ’18 (ACM SIGPLAN conference on Object-oriented Programming,
-Systems, Languages, and Applications)<br />
-Distinguished paper award<br />
-SIGPLAN Research Highlight 2019<br />
-Invited to Communications of ACM<br />
+Systems, Languages, and Applications)<span data-l="207"></span><br />
+Distinguished paper award<span data-l="208"></span><br />
+SIGPLAN Research Highlight 2019<span data-l="209"></span><br />
+Invited to Communications of ACM<span data-l="210"></span><br />
 Jason Ott, Chris Curtis, Tyson Loveless, Mohsen Lesani, Philip
-Brisk<br />
+Brisk<span data-l="211"></span><br />
 <a href="companion/oopsla18/OOPSLA18.pdf">Paper</a>, <a
-href="companion/oopsla18/index.html">More</a></p></li>
+href="companion/oopsla18/index.html">More</a><span
+data-l="212"></span></p></li>
 <li><p>Brief Announcement: Fence Insertion for Straight-line Programs is
-in P<br />
-PODC ’17 (ACM Symposium on Principles of Distributed Computing)<br />
-Mohsen Lesani<br />
+in P<span data-l="214"></span><br />
+PODC ’17 (ACM Symposium on Principles of Distributed Computing)<span
+data-l="215"></span><br />
+Mohsen Lesani<span data-l="216"></span><br />
 <a href="companion/podc17/PODC17.pdf">Paper</a>, <a
-href="companion/podc17/index.html">More</a></p></li>
+href="companion/podc17/index.html">More</a><span
+data-l="217"></span></p></li>
 <li><p>Chapar: Certified Causally Consistent Distributed Key-Value
-Stores<br />
+Stores<span data-l="219"></span><br />
 POPL ’16 (ACM SIGPLAN Symposium on Principles of Programming
-Languages)<br />
-Mohsen Lesani, Christian J. Bell, Adam Chlipala<br />
+Languages)<span data-l="220"></span><br />
+Mohsen Lesani, Christian J. Bell, Adam Chlipala<span
+data-l="221"></span><br />
 <a href="companion/popl16/POPL16.pdf">Paper</a>, <a
-href="companion/popl16/index.html">More</a></p></li>
-<li><p>Declarative Fence Insertion<br />
-OOPSLA ’15 (ACM SIGPLAN conference on Object-oriented<br />
-Programming, Systems, Languages, and Applications)<br />
-John Bender, Mohsen Lesani, Jens Palsberg<br />
+href="companion/popl16/index.html">More</a><span
+data-l="222"></span></p></li>
+<li><p>Declarative Fence Insertion<span data-l="224"></span><br />
+OOPSLA ’15 (ACM SIGPLAN conference on Object-oriented<span
+data-l="225"></span><br />
+Programming, Systems, Languages, and Applications)<span
+data-l="226"></span><br />
+John Bender, Mohsen Lesani, Jens Palsberg<span
+data-l="227"></span><br />
 <a href="companion/oopsla15/OOPSLA15.pdf">Paper</a>, <a
-href="companion/oopsla15/index.html">More</a></p></li>
-<li><p>AtomChase: Directed Search towards Atomicity Violations<br />
+href="companion/oopsla15/index.html">More</a><span
+data-l="228"></span></p></li>
+<li><p>AtomChase: Directed Search towards Atomicity Violations<span
+data-l="230"></span><br />
 ISSRE ’15 (IEEE International Symposium on Software Reliability
-Engineering)<br />
-Mahdi Eslamimehr, Mohsen Lesani<br />
-Best paper award<br />
-<a href="companion/issre15/index.html">More</a></p></li>
-<li><p>Decomposing Opacity<br />
+Engineering)<span data-l="231"></span><br />
+Mahdi Eslamimehr, Mohsen Lesani<span data-l="232"></span><br />
+Best paper award<span data-l="233"></span><br />
+<a href="companion/issre15/index.html">More</a><span
+data-l="234"></span></p></li>
+<li><p>Decomposing Opacity<span data-l="236"></span><br />
 DISC ’14 (International Symposium on DIStributed Computing), WTTM
-’13<br />
-Mohsen Lesani, Jens Palsberg<br />
+’13<span data-l="237"></span><br />
+Mohsen Lesani, Jens Palsberg<span data-l="238"></span><br />
 <a href="companion/disc14/DISC14.pdf">Paper</a>, <a
-href="companion/disc14/index.html">More</a></p></li>
+href="companion/disc14/index.html">More</a><span
+data-l="239"></span></p></li>
 <li><p>Automatic Atomicity Verification for Clients of Concurrent Data
-Structures<br />
-CAV ’14 (International Conference on Computer Aided Verification)<br />
-Mohsen Lesani, Todd Millstein, Jens Palsberg<br />
+Structures<span data-l="241"></span><br />
+CAV ’14 (International Conference on Computer Aided Verification)<span
+data-l="242"></span><br />
+Mohsen Lesani, Todd Millstein, Jens Palsberg<span
+data-l="243"></span><br />
 <a href="companion/cav14/CAV14.pdf">Paper</a>, <a
-href="companion/cav14/index.html">More</a></p></li>
-<li><p>On the Correctness of Transactional Memory Algorithms<br />
-PhD Dissertation<br />
-Mohsen Lesani<br />
+href="companion/cav14/index.html">More</a><span
+data-l="244"></span></p></li>
+<li><p>On the Correctness of Transactional Memory Algorithms<span
+data-l="246"></span><br />
+PhD Dissertation<span data-l="247"></span><br />
+Mohsen Lesani<span data-l="248"></span><br />
 <a href="companion/dissertation/Dissertation.pdf">Dissertation</a>, <a
-href="companion/dissertation/index.html">More</a></p></li>
-<li><p>MrCrypt: Static Analysis for Secure Cloud Computations<br />
+href="companion/dissertation/index.html">More</a><span
+data-l="249"></span></p></li>
+<li><p>MrCrypt: Static Analysis for Secure Cloud Computations<span
+data-l="251"></span><br />
 OOPSLA ’13 (ACM SIGPLAN conference on Object-oriented Programming,
-Systems, Languages, and Applications)<br />
-Sai Deep Tetali, Mohsen Lesani, Rupak Majumdar, Todd Millstein<br />
+Systems, Languages, and Applications)<span data-l="252"></span><br />
+Sai Deep Tetali, Mohsen Lesani, Rupak Majumdar, Todd Millstein<span
+data-l="253"></span><br />
 <a href="companion/oopsla13/Oopsla13.pdf">Paper</a>, <a
-href="companion/oopsla13/index.html">More</a></p></li>
-<li><p>Proving Non-opacity<br />
+href="companion/oopsla13/index.html">More</a><span
+data-l="254"></span></p></li>
+<li><p>Proving Non-opacity<span data-l="256"></span><br />
 DISC ’13 (International Symposium on DIStributed Computing),
-Transact’13<br />
-Mohsen Lesani, Jens Palsberg<br />
+Transact’13<span data-l="257"></span><br />
+Mohsen Lesani, Jens Palsberg<span data-l="258"></span><br />
 <a href="companion/disc13/DISC13.pdf">Paper</a>, <a
-href="companion/disc13/index.html">More</a></p></li>
+href="companion/disc13/index.html">More</a><span
+data-l="259"></span></p></li>
 <li><p>A Framework for Formally Verifying Software Transactional Memory
-Algorithms<br />
-CONCUR ’12  (International Conference on Concurrency Theory)<br />
-Mohsen Lesani, Victor Luchangco, Mark Moir<br />
+Algorithms<span data-l="261"></span><br />
+CONCUR ’12  (International Conference on Concurrency Theory)<span
+data-l="262"></span><br />
+Mohsen Lesani, Victor Luchangco, Mark Moir<span
+data-l="263"></span><br />
 <a href="companion/concur12/CONCUR12.pdf">Paper</a>, <a
-href="companion/concur12/index.html">More</a></p></li>
-<li><p>Communicating Memory Transactions<br />
-PPoPP ’11 (ACM Principles and Practice of Parallel Programming)<br />
-Mohsen Lesani, Jens Palsberg<br />
-<a href="downloads/Papers/PPoPP11.pdf">Paper</a></p></li>
-<li><p>Semantics-preserving Sharing Actors<br />
+href="companion/concur12/index.html">More</a><span
+data-l="264"></span></p></li>
+<li><p>Communicating Memory Transactions<span data-l="266"></span><br />
+PPoPP ’11 (ACM Principles and Practice of Parallel Programming)<span
+data-l="267"></span><br />
+Mohsen Lesani, Jens Palsberg<span data-l="268"></span><br />
+<a href="downloads/Papers/PPoPP11.pdf">Paper</a><span
+data-l="269"></span></p></li>
+<li><p>Semantics-preserving Sharing Actors<span
+data-l="271"></span><br />
 AGERE ’13 (ACM Workshop on Programming based on Actors, Agents, and
-Decentralized Control)<br />
-Mohsen Lesani, Antonio Lain<br />
+Decentralized Control)<span data-l="272"></span><br />
+Mohsen Lesani, Antonio Lain<span data-l="273"></span><br />
 <a href="companion/agere13/Paper.pdf">Paper</a>, <a
-href="companion/agere13/index.html">More</a></p></li>
+href="companion/agere13/index.html">More</a><span
+data-l="274"></span></p></li>
 <li><p>Specifying Transactional Memories with Nontransactional
-Operations<br />
-WTTM ’13  (Workshop on the Theory of Transactional Memory)<br />
-Mohsen Lesani, Victor Luchangco, Mark Moir<br />
-<a href="companion/wttm13_2/Paper.pdf">Paper</a></p></li>
-<li><p>Putting Opacity in its Place<br />
-WTTM ’12  (Workshop on the Theory of Transactional Memory)<br />
-Mohsen Lesani, Victor Luchangco, Mark Moir<br />
-<a href="downloads/Papers/WTTM12.pdf">Paper</a></p></li>
+Operations<span data-l="276"></span><br />
+WTTM ’13  (Workshop on the Theory of Transactional Memory)<span
+data-l="277"></span><br />
+Mohsen Lesani, Victor Luchangco, Mark Moir<span
+data-l="278"></span><br />
+<a href="companion/wttm13_2/Paper.pdf">Paper</a><span
+data-l="279"></span></p></li>
+<li><p>Putting Opacity in its Place<span data-l="281"></span><br />
+WTTM ’12  (Workshop on the Theory of Transactional Memory)<span
+data-l="282"></span><br />
+Mohsen Lesani, Victor Luchangco, Mark Moir<span
+data-l="283"></span><br />
+<a href="downloads/Papers/WTTM12.pdf">Paper</a><span
+data-l="284"></span></p></li>
 <li><p>Fuzzy Trust Aggregation And Personalized Trust Inference In
-Virtual Social Networks<br />
-Journal of Computational Intelligence 25/2, 2009<br />
-Mohsen Lesani, Niloufar Montazeri<br />
-<a href="downloads/Papers/JCI09.pdf">Paper</a></p></li>
-<li><p>Aria Language, Towards Agent Orientation Paradigm<br />
+Virtual Social Networks<span data-l="286"></span><br />
+Journal of Computational Intelligence 25/2, 2009<span
+data-l="287"></span><br />
+Mohsen Lesani, Niloufar Montazeri<span data-l="288"></span><br />
+<a href="downloads/Papers/JCI09.pdf">Paper</a><span
+data-l="289"></span></p></li>
+<li><p>Aria Language, Towards Agent Orientation Paradigm<span
+data-l="291"></span><br />
 ICSOFT ’08 (International Joint conference on Software
-Technologies)<br />
-Mohsen Lesani, Niloufar Montazeri<br />
-<a href="downloads/Papers/ICSOFT08.pdf">Paper</a></p></li>
+Technologies)<span data-l="292"></span><br />
+Mohsen Lesani, Niloufar Montazeri<span data-l="293"></span><br />
+<a href="downloads/Papers/ICSOFT08.pdf">Paper</a><span
+data-l="294"></span></p></li>
 <li><p>Successful Cooperation between Heterogeneous Fuzzy Q-Learning
-Agents<br />
+Agents<span data-l="296"></span><br />
 SMC ’04 (IEEE International Conference on Systems, Man, and
-Cybernetics)<br />
+Cybernetics)<span data-l="297"></span><br />
 Ali Akhavan Bitaghsir, Amir Moghimi, Mohsen Lesani, Mohammad Mehdi
-Keramati, Majid Nili Ahmadabadi, Babak Nadjar Arabi<br />
-<a href="downloads/Papers/SMC04.pdf">Paper</a></p></li>
+Keramati, Majid Nili Ahmadabadi, Babak Nadjar Arabi<span
+data-l="298"></span><br />
+<a href="downloads/Papers/SMC04.pdf">Paper</a><span
+data-l="299"></span></p></li>
 </ul>
-<p><a href="restofpapers.html">The rest of papers</a></p>
+<p><a href="restofpapers.html">The rest of papers</a><span
+data-l="301"></span></p>
 <hr />
 <h1 data-number="3" id="teaching"><span
 class="header-section-number">3</span> Teaching</h1>
-<p>UCSC</p>
+<p>UCSC<span data-l="307"></span></p>
 <ul>
+<li><a href="https://mohsenlesani.github.io/slugcai/">CSE 290Q:
+Correctness of AI</a><span data-l="308"></span><br />
+<!--    S'25 --></li>
 <li><a href="https://mohsenlesani.github.io/slugcse232/">CSE 232:
-Distributed Systems</a>,<br />
+Distributed Systems</a><span data-l="310"></span><br />
 <!--    S'25 --></li>
 <li><a href="https://mohsenlesani.github.io/slugcse113/">CSE 113:
-Parallel and Concurrent Programming</a><br />
+Parallel and Concurrent Programming</a><span data-l="312"></span><br />
 <!--    F'24 --></li>
 </ul>
-<p>UCR</p>
+<p>UCR<span data-l="315"></span></p>
 <ul>
-<li>CS 160: Concurrent Programming and Parallel Systems, F’22</li>
+<li>CS 160: Concurrent Programming and Parallel Systems, F’22<span
+data-l="316"></span></li>
 <li><a href="teaching/cp/cp.html">CS 179E: Project in Computer Science,
-compilers</a>, Su’22</li>
+compilers</a>, Su’22<span data-l="317"></span></li>
 <li><a href="teaching/podc.pdf">CS 247: Principles of Distributed
-Computing</a>, F’23</li>
+Computing</a>, F’23<span data-l="318"></span></li>
 <li><a href="teaching/sv.html">CS 246: Software Verification</a>,
-W’22</li>
-<li>CS 260: Seminar in Program Synthesis, F’17</li>
-<li>CS 260: Seminar in Distributed Computing, S’19</li>
+W’22<span data-l="319"></span></li>
+<li>CS 260: Seminar in Program Synthesis, F’17<span
+data-l="320"></span></li>
+<li>CS 260: Seminar in Distributed Computing, S’19<span
+data-l="321"></span></li>
 </ul>
 <hr />
 <h1 data-number="4" id="service"><span
@@ -448,91 +807,95 @@ class="header-section-number">4</span> Service</h1>
 <ul>
 <li><a href="https://conf.researchr.org/home/POPL-2027">POPL ’27</a>, PC
 (ACM SIGPLAN Symposium on Principles of Programming Languages, Program
-Committee)</li>
+Committee)<span data-l="327"></span></li>
 <li><a href="https://splashcon.org/">OOPSLA ’26</a>, PC (ACM SIGPLAN
 Conference on Object-oriented Programming, Systems, Languages, and
-Applications, Program Committee)</li>
+Applications, Program Committee)<span data-l="328"></span></li>
 <li><a href="https://csf2025.ieee-security.org/">CSF ’25</a>, general
-co-chair (IEEE Computer Security Foundations Symposium)</li>
+co-chair (IEEE Computer Security Foundations Symposium)<span
+data-l="329"></span></li>
 <li><a href="https://www.podc.org/podc2025/">PODC ’25</a>, PC (The ACM
 Symposium on Principles of Distributed Computing, Program
-Committee)</li>
+Committee)<span data-l="330"></span></li>
 <li><a href="https://pldi25.sigplan.org/">PLDI ’25</a>, PC (ACM SIGPLAN
 Conference on Programming Language Design and Implementation, Program
-Committee)</li>
+Committee)<span data-l="331"></span></li>
 <li><a href="https://www.disc-conference.org/wp/disc2024/">DISC ’24</a>,
 PC (The International Symposium on DIStributed Computing, Program
-Committee)</li>
+Committee)<span data-l="332"></span></li>
 <li><a href="https://www.sigsac.org/ccs/CCS2024/home.html">CCS ’24</a>,
 PC (ACM Conference on Computer and Communications Security, Program
-Committee)</li>
+Committee)<span data-l="333"></span></li>
 <li><a href="https://sp2024.ieee-security.org/index.html">S&amp;P
 ’24</a>, OC (IEEE Symposium on Security and Privacy, Organizing
-Committee, Short Talks Chair)</li>
+Committee, Short Talks Chair)<span data-l="334"></span></li>
 <li><a href="https://asiaccs2024.sutd.edu.sg/">ASIACCS ’24</a>, PC (ACM
 ASIA Conference on Computer and Communications Security, Program
-Committee), round 1</li>
+Committee), round 1<span data-l="335"></span></li>
 <li><a href="https://pldi23.sigplan.org/">PLDI ’23</a>, PC (ACM SIGPLAN
 Conference on Programming Language Design and Implementation, Program
-Committee)</li>
+Committee)<span data-l="336"></span></li>
 <li><a href="https://conf.researchr.org/home/POPL-2023">POPL ’23</a>, PC
 (ACM SIGPLAN Symposium on Principles of Programming Languages, Program
-Committee)</li>
+Committee)<span data-l="337"></span></li>
 <li><a href="https://www.sigsac.org/ccs/CCS2022/">CCS ’22</a>, OC (ACM
 Conference on Computer and Communications Security, Organizing
-Committee, Grant chair)</li>
+Committee, Grant chair)<span data-l="338"></span></li>
 <li><a href="https://aft.acm.org/aft22/index.html">AFT ’22</a>, PC (ACM
 conference on Advances in Financial Technologies, Program
-Committee)</li>
+Committee)<span data-l="339"></span></li>
 <li>OOPSLA ’21, PC (ACM SIGPLAN Conference on Object-oriented
 Programming, Systems, Languages, and Applications, Program
-Committee)</li>
+Committee)<span data-l="340"></span></li>
 <li>OOPSLA ’20, PC (ACM SIGPLAN Conference on Object-oriented
 Programming, Systems, Languages, and Applications, Program
-Committee)</li>
+Committee)<span data-l="341"></span></li>
 <li>DisCoTec ’20, PC (International Federated Conference on Distributed
-Computing Techniques, Program Committee)<br />
+Computing Techniques, Program Committee)<span data-l="342"></span><br />
 POPL ’20, PC (ACM SIGPLAN Symposium on Principles of Programming
-Languages, Program Committee)</li>
+Languages, Program Committee)<span data-l="343"></span></li>
 <li>ECOOP ’18, PC (European Conference on Object-Oriented Programming,
-Program Committee)</li>
+Program Committee)<span data-l="344"></span></li>
 <li>POPL ’17, ERC (ACM Principles of Programming Languages 2017,
-External Review Committee)</li>
+External Review Committee)<span data-l="345"></span></li>
 <li>CPP ’17, PC (ACM Certified Programs and Proofs 2017, Program
-Committee)</li>
+Committee)<span data-l="346"></span></li>
 </ul>
 <hr />
 <h1 data-number="5" id="team"><span
 class="header-section-number">5</span> Team</h1>
-<p>We work together at the Safe and Secure Software (S3) lab.</p>
+<p>We work together at the Safe and Secure Software (S3) lab.<span
+data-l="351"></span></p>
 <p><img src="images/students/XiaoS.jpg" /></p>
 <!-- <ul class="air"> -->
-<p><a href="https://xiaoli0614.github.io/">Xiao Li</a>, PhD
-student<br />
+<p><a href="https://xiaoli0614.github.io/">Xiao Li</a>, PhD student<span
+data-l="356"></span><br />
 Primary publications: <a href="companion/cav20/index.html">CAV ’20</a>, 
 <a href="companion/sp22/index.html">S&amp;P ’22</a>,  <a
 href="companion/disc23/index.html">DISC ’23</a>,  <a
-href="companion/disc24/index.html">DISC ’24</a><br />
+href="companion/disc24/index.html">DISC ’24</a><span
+data-l="357"></span><br />
 <!-- </ul> --></p>
 <p><img src="images/students/EricS.jpg" /></p>
 <!-- <ul class="air"> -->
-<p>Eric Chan, PhD student<br />
+<p>Eric Chan, PhD student<span data-l="363"></span><br />
 Primary publications: <a href="companion/podc21/index.html">PODC
 ’21</a>,  <a href="companion/csf23/index.html">CSF ’23</a>,  <a
-href="companion/oopsla26/index.html">OOPSLA’26</a><br />
+href="companion/oopsla26/index.html">OOPSLA’26</a><span
+data-l="364"></span><br />
 <!-- </ul> --></p>
 <p><img src="images/students/JavadS.jpg" /></p>
 <!-- <ul class="air"> -->
 <p><a href="https://www.cs.ucr.edu/%7Ejsabe004/">Javad
-Saber-Latibari</a>, PhD student<br />
+Saber-Latibari</a>, PhD student<span data-l="370"></span><br />
 Primary publications: <a href="companion/pldi22/index.html">PLDI
-’22</a><br />
+’22</a><span data-l="371"></span><br />
 <!-- </ul> --></p>
 <p><img src="images/students/TejasS.jpg" title="Tejas" /></p>
 <!-- <ul class="air"> -->
-<p>Tejas Mane, PhD student<br />
+<p>Tejas Mane, PhD student<span data-l="377"></span><br />
 Primary publications: <a href="companion/icde25/index.html">ICDE
-’25</a><br />
+’25</a><span data-l="378"></span><br />
 <!-- </ul> --></p>
 <hr />
 <h1 data-number="6" id="other"><span
@@ -540,15 +903,18 @@ class="header-section-number">6</span> Other</h1>
 <ul>
 <li>I am from the beautiful city of Kerman where the Prince’s Garden <a
 href="images/PrinceGarden.jpg">1</a>, <a
-href="images/PrinceGarden2.jpg">2</a> is located.</li>
+href="images/PrinceGarden2.jpg">2</a> is located.<span
+data-l="384"></span></li>
 <li>My <a
 href="https://drive.google.com/file/d/1vQg0X31CxArZsDSt-X2sL2VJDcyuQ-0I/view?usp=sharing">PhD
-hooding</a> at UCLA.</li>
+hooding</a> at UCLA.<span data-l="385"></span></li>
 <li>I tried acting and played John J. Astor in Titanic the musical. Can
-you find me in the <a href="images/Titanic.jpg">cast</a>?</li>
+you find me in the <a href="images/Titanic.jpg">cast</a>?<span
+data-l="386"></span></li>
 <li>I try to keep the <a href="companion/reviews/index.html">positive
-feedbacks</a> that we get.</li>
-<li>The <a href="names.html">names</a> of our papers.</li>
+feedbacks</a> that we get.<span data-l="387"></span></li>
+<li>The <a href="names.html">names</a> of our papers.<span
+data-l="388"></span></li>
 </ul>
 <hr />
 </body>

@@ -390,6 +390,18 @@ mark {
   font-weight: bold;
 }
 
+/* Highlights of a .lmd file (md2html, lmd-spans.pl): the background colors that
+   Kate shows for _..._, __...__, ___...___ and ==...==. They come from
+   mymarkdown.xml and the overrides of the Breeze Light 2 theme. */
+.lmd-green  { background-color: #cfe8b0; }
+.lmd-yellow { background-color: #f7ffb0; }
+.lmd-mint   { background-color: #a2e2bc; }
+.lmd-red    { background-color: #f7d2d0; }
+/* The page of a .lmd file has the background of Kate's editor (theme Breeze
+   Light 2, editor-colors BackgroundColor), so the colors above look as they do
+   there. md2html gives the body of such a page the class lmd. */
+body.lmd { background: #f4ecd8; }
+
 sub, sup {
   font-size: 75%;
   line-height: 0;

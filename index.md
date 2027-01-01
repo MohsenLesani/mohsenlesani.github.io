@@ -304,7 +304,7 @@ Ali Akhavan Bitaghsir, Amir Moghimi, Mohsen Lesani, Mohammad Mehdi Keramati, Maj
 **********************************************
 # Teaching
 
-UCSC  
+UCSC
   [CSE 290Q: Correctness of AI](https://mohsenlesani.github.io/slugcai/)
 <!--    S'25 -->
   [CSE 232: Distributed Systems](https://mohsenlesani.github.io/slugcse232/)
